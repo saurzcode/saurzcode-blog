@@ -108,6 +108,10 @@ input: GFM
 exclude:
   - Gemfile.lock
 
+# Ship .well-known/security.txt (Jekyll skips dot-directories unless included)
+include:
+  - .well-known
+
 # Social usernames for developer blog
 # Used in layouts for social follow buttons
 
