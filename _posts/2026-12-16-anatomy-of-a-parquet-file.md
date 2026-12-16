@@ -9,11 +9,13 @@ description: "Row groups, column chunks, pages and the footer: how Parquet reade
 
 ## Parquet Is Fast Because It Refuses to Read Your File
 
-**Parquet's reputation rests on being columnar, but columnar storage alone does not explain the speed. The real trick is refusal: a good Parquet reader opens your file, reads a few kilobytes of metadata at the end, and then declines to touch most of the bytes. This post walks the file from its first four bytes to its last, so you can see exactly what the reader is refusing, and why your layout choices decide how much it can refuse.**
+**Columnar storage is only half the story. The other half: a Parquet reader loads a few kilobytes of metadata from the end of the file, then declines to touch most of the bytes. This post shows that refusal, byte by byte.**
 
-This is the first post in a series, *Inside the Formats Your Lakehouse Runs On*, covering the file formats (Parquet, ORC, Avro, Arrow, CSV, JSON, Protobuf) and table formats (Iceberg, Delta Lake, Hudi) behind every Spark, Flink and DuckDB query you run. Each post pairs the spec with a runnable demo and an interactive explorer.
+- **Footer first:** the reader starts at the *end* of the file, not the beginning.
+- **Three nested boxes:** row groups → column chunks → pages.
+- **Skipping is earned:** statistics only help if your rows are laid out for them.
 
-Every number below comes from a sample file generated while preparing this article (200,000 synthetic orders, pyarrow 26.0.1 on Python 3.12, deterministic seed). They are computed-from-sample figures that you can regenerate, not benchmarks. Format claims are checked against the Apache Parquet format specification; sources are at the end.
+Post 1 of *Inside the Formats Your Lakehouse Runs On*. Every number below is computed from one sample file (200,000 synthetic orders, pyarrow 26.0.1, seed 42) — reproducible, not a benchmark. Format claims follow the Apache Parquet specification (References at the end).
 
 <!--more-->
 
@@ -22,155 +24,161 @@ Every number below comes from a sample file generated while preparing this artic
 <strong>See it interactively:</strong> click through the Parquet byte layout, row groups and the predicate-pushdown simulator (sorted vs unsorted) in the <a href="TODO-EXPLORER-SHARE-URL">Format Anatomy Explorer</a>.
 </div>
 
-## Magic Bytes and the Footer-First Read
-
-A Parquet file starts and ends with the same four ASCII bytes: `PAR1`. Between them sits the data; at the end sits the part that matters most:
+## 1. The File at a Glance
 
 ```text
-4-byte magic "PAR1"
-<row group 0: one column chunk per column>
-<row group 1: one column chunk per column>
-...
-FileMetaData (Thrift compact protocol)
-4-byte length of FileMetaData (little endian)
-4-byte magic "PAR1"
+offset 0                                                          EOF
+┌────────┬────────────────┬────────────────┬──────────────┬────────┬────────┐
+│ "PAR1" │  Row group 0   │  Row group 1…  │ FileMetaData │ length │ "PAR1" │
+│  4 B   │ (column chunks)│                │ (the footer) │  4 B   │  4 B   │
+└────────┴────────────────┴────────────────┴──────────────┴────────┴────────┘
+Reader: ① seek to last 8 bytes → footer length + magic check
+        ② load footer → schema, chunk locations, min/max statistics
+        ③ fetch only the chunks the query still needs
 ```
 
-The metadata is written *after* the data on purpose: a writer can stream row groups out in a single pass and only at the end write down where everything landed. The reader inverts this. It seeks to the last 8 bytes, reads the footer length, checks the magic, loads the `FileMetaData`, and from that moment knows the schema, every row group's location, and — critically — statistics for every column chunk. Only then does it fetch data, and only the chunks it still needs.
+- **`PAR1`** — 4-byte magic at both ends; the reader's sanity check.
+- **Footer** — the `FileMetaData` block: schema, where every chunk lives, and statistics per chunk. Written last so writers can stream data in one pass; read first so readers can skip.
+- Sample file: **5,058-byte footer** steering a 2.99 MB file. Footers grow with row-groups × columns, not with rows.
 
-That footer is small. In our sample file (200,000 rows, 5 columns, 8 row groups), the serialized footer is **5,058 bytes** for a 2.99 MB file. For a 512 MB lakehouse file with the same shape, the footer grows with row-groups × columns, not with rows — a few tens of kilobytes deciding the fate of hundreds of megabytes.
+## 2. Three Nested Boxes
 
-## Row Groups, Column Chunks, Pages
+```text
+Row group (25,000 rows in the sample)
+├─ order_id chunk ───► [dict page][data page][data page]…   167,423 B
+├─ order_date chunk ─► [dict page][data page]                   800 B  ◄─ sorted dates
+├─ city chunk ───────► [dict page][data page][data page]      9,641 B
+├─ status chunk ─────► [dict page][data page]                 9,554 B
+└─ amount chunk ─────► [dict page][data page][data page]…   185,979 B  ◄─ messy floats
+```
 
-Three nested levels, each solving a different problem:
+- **Row group** — a horizontal slice of rows; the unit of parallelism and coarse skipping. Production size ~128 MB–1 GB.
+- **Column chunk** — one column's values in one row group, stored together. Query 2 of 40 columns → read 2 chunks per row group. (Projection pushdown; no statistics needed.)
+- **Page** — the encoding + compression unit in a chunk (~1 MB): optional dictionary page, then data pages with their own headers/statistics.
+- Nested/optional fields flatten into leaf columns via Dremel levels — how `STRUCT`/`LIST` stay columnar.
 
-- A **row group** is a horizontal slice of rows — say 25,000 rows in our demo, typically 128 MB to 1 GB uncompressed in production. It is the unit of parallelism (one reader task per row group is the common pattern) and the unit of coarse skipping.
-- A **column chunk** is one column's values inside one row group, stored contiguously. A query projecting 2 of 40 columns reads 2 chunks per row group and ignores the other 38. That is projection pushdown, and it needs no statistics at all.
-- A **page** is the unit of encoding and compression inside a chunk: an optional dictionary page first, then data pages of roughly 1 MB. Each page carries a Thrift `PageHeader` with its value count, encoding and statistics.
-
-Nested and optional fields are flattened into leaf columns using the Dremel encoding: every value travels with definition and repetition levels that record how deep the nulls and lists go. You rarely see the levels, but they are why Parquet handles `STRUCT` and `LIST` without giving up columnar storage.
-
-Here is what the footer of our sample actually says. The demo writes 200,000 orders (`order_id`, `order_date`, `city`, `status`, `amount`) sorted by `order_date`, 25,000 rows per row group:
+Same 25,000 rows: `order_date` costs **800 bytes**, `amount` costs **185,979** — a 232× gap. Columnar storage is one compression story *per column*. See it yourself:
 
 ```python
 import pyarrow.parquet as pq
 
-pf = pq.ParquetFile("orders_sorted.parquet")
-md = pf.metadata
-print(f"rows={md.num_rows:,} row_groups={md.num_row_groups} "
-      f"created_by={md.created_by!r} footer_bytes={md.serialized_size:,}")
-
+md = pq.ParquetFile("orders_sorted.parquet").metadata
+print(md.num_rows, md.num_row_groups, md.serialized_size)  # footer bytes
 rg = md.row_group(5)
-print(f"Row group 5: {rg.num_rows:,} rows, total_byte_size={rg.total_byte_size:,}")
 for c in range(rg.num_columns):
-    col = rg.column(c)
-    st = col.statistics
-    print(f"  {col.path_in_schema:<12} codec={col.compression:<7} "
-          f"encodings={col.encodings} compressed={col.total_compressed_size:,} "
-          f"min={st.min} max={st.max} nulls={st.null_count}")
+    col, st = rg.column(c), rg.column(c).statistics
+    print(col.path_in_schema, col.total_compressed_size, st.min, st.max, st.null_count)
 ```
 
 ```text
-rows=200,000 row_groups=8 created_by='parquet-cpp-arrow version 26.0.1' footer_bytes=5,058
-Row group 5: 25,000 rows, total_byte_size=510,926
-  order_id     codec=SNAPPY  encodings=('PLAIN', 'RLE', 'RLE_DICTIONARY') compressed=167,423 min=1000010 max=1199997 nulls=0
-  order_date   codec=SNAPPY  encodings=('PLAIN', 'RLE', 'RLE_DICTIONARY') compressed=800 min=2025-04-01 max=2025-07-02 nulls=0
-  city         codec=SNAPPY  encodings=('PLAIN', 'RLE', 'RLE_DICTIONARY') compressed=9,641 min=Ahmedabad max=Pune nulls=0
-  status       codec=SNAPPY  encodings=('PLAIN', 'RLE', 'RLE_DICTIONARY') compressed=9,554 min=cancelled max=shipped nulls=0
-  amount       codec=SNAPPY  encodings=('PLAIN', 'RLE', 'RLE_DICTIONARY') compressed=185,979 min=99.1 max=14998.49 nulls=275
+200000 8 5058
+order_date 800 2025-04-01 2025-07-02 0
+amount 185979 99.1 14998.49 275
+… (order_id, city, status rows trimmed)
 ```
 
-Read that output the way a query engine does. The `order_date` chunk for 25,000 rows is **800 bytes** — dictionary plus run-length encoding turns a sorted date column into almost nothing. The `amount` chunk, high-cardinality floats with 275 nulls, costs 185,979 bytes. Same row group, same row count, 232× difference in size. Columnar storage is not one compression story; it is one story per column.
+## 3. Encodings: Shrink Before You Compress
 
-## Encodings That Matter
-
-Encoding happens before compression, per page, and the footer records which encodings each chunk used. Four carry most of the weight:
-
-- **PLAIN** — values written as-is. The baseline everything else beats, and the fallback when nothing smarter applies.
-- **RLE_DICTIONARY** — build a dictionary page of distinct values, then store each value as a small integer index, run-length/bit-packed. Devastatingly effective on low-cardinality columns. In the demo, the `city` chunk (8 distinct values) is 9,643 bytes with dictionary encoding and **63,048 bytes without it** — 6.5× larger, same data, same Snappy codec:
+Encoding runs per page, before compression. Three ideas do most of the work:
 
 ```text
-orders_sorted: city chunk compressed=9,643 bytes, encodings=('PLAIN', 'RLE', 'RLE_DICTIONARY')
-orders_sorted_nodict: city chunk compressed=63,048 bytes, encodings=('RLE', 'PLAIN')
+Dictionary (city — only 8 distinct values):
+  values:  Pune, Delhi, Pune, Pune, Mumbai, Delhi, …
+  dict:    0=Pune   1=Delhi   2=Mumbai   3=Ahmedabad …
+  stored:  0, 1, 0, 0, 2, 1, …        ← small ints, then RLE/bit-packed
+
+RLE (run-length):     0,0,0,0, 1,1, 2   →   (0×4)(1×2)(2×1)
+
+Delta (sorted dates as day numbers):
+  20089, 20090, 20092, 20095   →   first=20089, deltas +1,+2,+3
 ```
 
-- **RLE / bit-packing hybrid** — runs and packed integers; also how definition/repetition levels are stored.
-- **DELTA encodings** — `DELTA_BINARY_PACKED` for sorted or slowly-changing integers, `DELTA_LENGTH_BYTE_ARRAY` and `DELTA_BYTE_ARRAY` for strings with shared prefixes. Our sorted `order_date` chunk is small partly because sorted dates delta-encode beautifully; writer support varies (parquet-java gates delta encodings behind format version 2), so check what your writer actually emitted — the footer tells you.
+| Encoding | Best for | Watch out |
+|---|---|---|
+| `PLAIN` | fallback; high-cardinality floats | no shrinkage |
+| `RLE_DICTIONARY` | low-cardinality columns (city, status) | falls back to PLAIN when distinct values explode |
+| RLE / bit-packing | runs, dict indices, null/list levels | — |
+| `DELTA_BINARY_PACKED` | sorted ints and dates | writer support varies (parquet-java: format v2) |
+| `DELTA_BYTE_ARRAY` | strings with shared prefixes | same |
 
-Compression then runs on the encoded page. On the same sorted sample, Snappy produces 2,992,739 bytes and ZSTD 2,081,204 bytes — about 30% smaller, paid for with more CPU on write and read. Neither number is a law; both are computed from this sample. The durable rule is to pick the codec per workload (hot scan paths vs cold storage), not per habit.
+Sample proof (computed-from-sample):
 
-## Statistics and Predicate Pushdown
+- `city` chunk: **9,643 B** with dictionary vs **63,048 B** without — 6.5×, same codec.
+- Sorted `order_date`: **800 B** per 25,000 rows (dictionary + runs + deltas).
+- Codec on top: Snappy 2,992,739 B vs ZSTD **2,081,204 B** (~30% smaller, more CPU). Pick per workload: Snappy for hot scans, ZSTD for cold storage.
 
-Every column chunk's metadata carries statistics: `min`, `max`, `null_count` (and optionally `distinct_count`, which many writers skip). Predicate pushdown is the reader comparing your filter against those bounds before fetching a single page:
+## 4. Skipping: Statistics Prove Absence
 
-- If the filter range cannot overlap `[min, max]`, the whole chunk — and if every chunk's predicate fails, the whole row group — is skipped.
-- If it overlaps, the chunk is read and rows are filtered after decoding. Statistics can only prove absence, never presence.
+Every chunk's footer entry carries `min`, `max`, `null_count`. The reader compares your filter to `[min, max]` *before* fetching data:
 
-Which means pushdown power is a property of your *layout*, not the format. The demo makes this concrete. Same 200,000 rows, same filter (`order_date` in June 2025), two files: one sorted by `order_date`, one shuffled:
+- No overlap → skip the chunk (and the row group, if every chunk fails).
+- Overlap → read and filter after decoding. Statistics prove *absence*, never presence.
 
-```python
-import os
-from datetime import date
-import pyarrow.parquet as pq
-
-lo, hi = date(2025, 6, 1), date(2025, 6, 30)
-for name in ["orders_sorted", "orders_shuffled"]:
-    pf = pq.ParquetFile(f"{name}.parquet")
-    md = pf.metadata
-    keep, bytes_read = [], 0
-    for g in range(md.num_row_groups):
-        rg = md.row_group(g)
-        st = rg.column(1).statistics  # order_date
-        if st.min <= hi and st.max >= lo:
-            keep.append(g)
-            bytes_read += sum(rg.column(c).total_compressed_size
-                              for c in range(rg.num_columns))
-    table = pq.read_table(f"{name}.parquet",
-                          filters=[("order_date", ">=", lo),
-                                   ("order_date", "<=", hi)])
-    size = os.path.getsize(f"{name}.parquet")
-    print(f"{name}: file={size:,} bytes | row groups read "
-          f"{len(keep)}/{md.num_row_groups} {keep} | footer-implied bytes "
-          f"for kept groups={bytes_read:,} ({bytes_read / size:.1%} of file) "
-          f"| rows returned={table.num_rows:,}")
-```
+So pushdown power comes from **layout**, not the format. Same 200,000 rows, same filter (`order_date` in June 2025):
 
 ```text
-orders_sorted: file=2,992,739 bytes | row groups read 1/8 [5] | footer-implied bytes for kept groups=373,397 (12.5% of file) | rows returned=8,221
-orders_shuffled: file=3,243,387 bytes | row groups read 8/8 [0, 1, 2, 3, 4, 5, 6, 7] | footer-implied bytes for kept groups=3,238,301 (99.8% of file) | rows returned=8,221
+SORTED by order_date — each row group's [min, max] (ranges rounded; RG5 exact)
+ RG0  2024-01 ─ 2024-03    ✗ skip
+ RG1  2024-04 ─ 2024-06    ✗ skip
+ RG2  2024-07 ─ 2024-09    ✗ skip
+ RG3  2024-10 ─ 2024-12    ✗ skip
+ RG4  2025-01 ─ 2025-03    ✗ skip
+ RG5  2025-04-01 ─ 2025-07-02   ✓ READ   ← June 2025 lives only here
+ RG6  2025-07 ─ 2025-10    ✗ skip
+ RG7  2025-10 ─ 2025-12    ✗ skip
+ → 1/8 row groups · 373,397 B read · 12.5% of file
+
+SHUFFLED — every row group spans 2024-01 ─ 2025-12
+ → 8/8 row groups · 3,238,301 B read · 99.8% of file
 ```
 
-Identical rows returned; 8× difference in bytes touched. In the shuffled file every row group's date range spans the full two years, so min/max can prove nothing and the reader dutifully reads everything. Sorting (or clustering, or Z-ordering) by your dominant filter column is not an optimisation you add later — it is the difference between pushdown existing and not existing. Two honest caveats: the byte counts here are footer-implied (compressed sizes of the kept groups' chunks), not measured I/O; and writers may truncate long string bounds in statistics, which widens ranges and weakens skipping without ever making it wrong.
+| Layout | Row groups read | Bytes touched | Rows returned |
+|---|---|---|---|
+| Sorted | 1/8 | 12.5% | 8,221 |
+| Shuffled | 8/8 | 99.8% | 8,221 |
 
-## Bloom Filters and Page Indexes: Skipping Below the Row Group
+Identical answers, 8× the bytes. Sorting/clustering by your dominant filter column is not a later optimisation — it is whether pushdown exists at all. (Bytes are footer-implied, not measured I/O; truncated string bounds weaken skipping, never break it.)
 
-Row-group statistics are coarse. Two optional structures refine the refusal:
+## 5. Finer Skipping: Page Indexes and Bloom Filters
 
-**Page indexes.** Page headers always carried per-page statistics, but a reader could only reach page 4's header by wading through pages 1–3. The page index hoists that information out of the data area into two structures stored near the footer, with their offsets recorded in the chunk metadata. The **ColumnIndex** holds per-page min/max values, null counts and a `boundary_order` flag (whether page ranges ascend, descend, or are unordered — ascending ranges allow binary search). The **OffsetIndex** holds each page's file offset, compressed size and first row index. Together they let a reader skip *pages* inside a chunk it decided to open. In the demo, writing the page index cost **1,270 extra bytes** on a 2.99 MB file (pyarrow: `write_page_index=True`) — cheap insurance, but only useful if your reader consults it and your data is clustered enough for page ranges to be selective.
+| Structure | Skips | How | Sample cost |
+|---|---|---|---|
+| **Page index** | pages inside an opened chunk | `ColumnIndex` (per-page min/max + order flag) and `OffsetIndex` (page offsets) stored near the footer | **+1,270 B** |
+| **Bloom filter** | chunks for equality lookups (`order_id = …`) | split-block bloom (XXH64), ~1% false positives at ~10.5 bits/value | **+262,352 B** (8.8% of file) |
 
-**Bloom filters.** Min/max is useless for high-cardinality equality filters: `order_id = 1048576` overlaps every row group's range. Parquet's answer is an optional split-block bloom filter per column chunk — 32-byte blocks of eight 32-bit words, hashed with XXH64 over the value's PLAIN encoding, stored at `bloom_filter_offset` in the chunk metadata so a reader can test membership without touching data pages. At roughly 10.5 bits per distinct value the design false-positive rate is about 1%. In the demo, a bloom filter on `order_id` (false-positive probability 0.01) added **262,352 bytes** across 8 row groups — about 8.8% of file size. That is the trade in plain sight: bloom filters earn their bytes on point-lookup columns (IDs, user keys) and waste them on columns you only range-scan.
+- Page indexes pay off when data is clustered *within* chunks and your reader consults them.
+- Bloom filters earn their bytes on point-lookup columns (IDs, user keys); on range-scanned columns they are dead weight.
 
-## Tuning Row-Group and Page Size Without Superstition
+## 6. Tuning Cheat-Sheet
 
-- **Row-group size** trades pruning granularity and parallelism against footer size and writer memory. Too small: the footer and per-group overhead grow, and scan tasks multiply. Too large: one filter match drags in a gigabyte. The common lakehouse guidance of 128 MB–1 GB row groups exists because object-store reads amortise well at that size; our 25,000-row groups (~511 KB uncompressed) are demo-sized, not production-sized. Target file sizes in table formats (Iceberg's 512 MB default target, for instance) assume row groups in this range.
-- **Page size** (~1 MB default in parquet-java; pyarrow's `data_page_size` defaults to 1 MB) trades compression ratio against skip granularity and lookup cost. Smaller pages skip finer and decode less per point lookup; larger pages compress better and scan faster. If you enable page indexes, page size *is* your skip granularity — tune them together.
-- **Sorting/clustering beats both.** The demo's 8× byte difference came from row order, not from any size knob. Decide your dominant filter columns first, lay data out for them, then tune sizes.
-- **Check what your writer emitted.** Encodings, statistics, page indexes and bloom filters are all writer options with different defaults across parquet-java (Spark), parquet-cpp (pyarrow) and parquet-rs. The footer is the ground truth: inspect it before blaming the reader.
+| Knob | Typical | Effect |
+|---|---|---|
+| Row-group size | 128 MB–1 GB | smaller → finer skipping, bigger footer, more scan tasks |
+| Page size | ~1 MB | smaller → finer page skipping, worse compression |
+| Codec | Snappy (hot) / ZSTD (cold) | size vs CPU, per workload |
+| Sort / cluster key | your main filter columns | decides whether §4 works at all |
 
-## When Parquet Is the Wrong Choice
+Two rules beat the knobs:
 
-- **Row-at-a-time writes and updates.** Parquet files are immutable and column-organised; appending one row means rewriting. Streaming ingestion lands in Avro/JSON first, or in a table format that absorbs updates (Iceberg, Delta, Hudi — later in this series).
-- **Point lookups on unclustered data.** Without clustering or bloom filters, a key lookup is a scan. A key-value store or an indexed format serves that workload better.
-- **Tiny files.** Footer and per-file overhead dominate below a few megabytes; thousands of small Parquet files hurt more than one larger file with the same rows. Compaction is a layout fix, not a format fix.
-- **Schema chaos at the boundary.** Parquet wants a schema. For genuinely schemaless event streams, land raw JSON/Avro and convert at the boundary where the schema stabilises.
+- **Layout first** — the 8× above came from row order, not sizes.
+- **Read your footer** — encodings, statistics, indexes and bloom filters are writer options with different defaults (parquet-java vs parquet-cpp vs parquet-rs). The footer is ground truth; inspect it before blaming the reader.
 
-None of these are arguments against Parquet in the lakehouse — it remains the default data file for Iceberg tables (our [Iceberg 1.12 deletion-vectors post](https://saurzcode.in/big-data/apache-iceberg/data-engineering/apache-iceberg-1-12-deletion-vectors/) covers what table formats layer on top). They are arguments for choosing it deliberately.
+## 7. When Parquet Is the Wrong Choice
+
+| Situation | Reach for |
+|---|---|
+| Row-at-a-time writes/updates | Avro/JSON landing zone, or Iceberg/Delta/Hudi on top |
+| Point lookups on unclustered data | a key-value/indexed store — or cluster + bloom filters |
+| Tiny files (below a few MB) | compaction first; per-file overhead dominates |
+| Schemaless event streams | land raw JSON/Avro; convert where the schema stabilises |
+
+Parquet stays the lakehouse default data file — our [Iceberg 1.12 deletion-vectors post](https://saurzcode.in/big-data/apache-iceberg/data-engineering/apache-iceberg-1-12-deletion-vectors/) covers what table formats layer on top. Choose it deliberately.
 
 ## The One-Sentence Version
 
-A Parquet file is row groups of column chunks with a footer of notes at the end; columns shrink by encoding, and a reader skips row groups only when the rows were laid out so that statistics can prove absence. Everything else — page indexes, bloom filters, codecs — is refinement of that sentence.
+A Parquet file is row groups of column chunks with a footer of notes at the end; encodings shrink each column, and readers skip row groups only when rows were laid out so statistics can prove absence.
 
-How are your lakehouse files laid out today — sorted or clustered on the columns you actually filter, or shuffled by ingestion order and hoping statistics save you? And when you last inspected a footer, did the encodings match what you thought your writer was emitting? Share your experience in the comments.
+Are your lakehouse files sorted or clustered on the columns you actually filter — or shuffled by ingestion order, hoping statistics save you? Tell us in the comments.
 
 ---
 
@@ -179,6 +187,6 @@ How are your lakehouse files laid out today — sorted or clustered on the colum
 ## References
 
 - [Apache Parquet — File Format](https://parquet.apache.org/docs/file-format/)
-- [apache/parquet-format](https://github.com/apache/parquet-format) — format specification, including `Encodings.md`, `PageIndex.md` and `BloomFilter.md`
-- [Apache Arrow Python documentation](https://arrow.apache.org/docs/) — pyarrow Parquet reader/writer options used in the demo
-- Demo environment: Python 3.12, pyarrow 26.0.1; sample data generated with seed 42 (200,000 orders, 2024-01-01 to 2025-12-31); all sizes and skip counts computed from that sample
+- [apache/parquet-format](https://github.com/apache/parquet-format) — specification, including `Encodings.md`, `PageIndex.md`, `BloomFilter.md`
+- [Apache Arrow Python documentation](https://arrow.apache.org/docs/) — pyarrow reader/writer options used in the demo
+- Demo: Python 3.12, pyarrow 26.0.1, seed 42, 200,000 orders (2024-01-01 to 2025-12-31); all sizes/skip counts computed from that sample
