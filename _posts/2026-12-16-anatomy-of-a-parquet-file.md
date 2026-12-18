@@ -23,10 +23,12 @@ Post 1 of *Inside the Formats Your Lakehouse Runs On*. Every number below is com
 
 *The whole format in one picture: columns stored together, a footer map for skipping, and encoding before compression.*
 
-<!-- TODO: replace the placeholder href with the Format Anatomy Explorer share URL once Saurabh approves sharing. Jekyll/kramdown passes raw HTML, so an iframe embed of the standalone-HTML export is also feasible. -->
-<div class="explorer-box">
-<strong>See it interactively:</strong> click through the Parquet byte layout, row groups and the predicate-pushdown simulator (sorted vs unsorted) in the <a href="TODO-EXPLORER-SHARE-URL">Format Anatomy Explorer</a>.
-</div>
+<style>
+@media (max-width: 640px) {
+  .h-entry pre { font-size: 0.72rem; line-height: 1.35; }
+  .h-entry pre code { font-size: inherit; }
+}
+</style>
 
 ## 1. The File at a Glance
 
@@ -172,7 +174,7 @@ Are your lakehouse files sorted or clustered on the columns you actually filter 
 
 ---
 
-*This post is part of the series **Inside the Formats Your Lakehouse Runs On**. Series index: <!-- TODO: link hub post once published --> (hub post coming with this series). Next: ORC — stripes, indexes and the other columnar format. Explore the structures interactively in the [Format Anatomy Explorer](TODO-EXPLORER-SHARE-URL).*
+*This post is part of the series **Inside the Formats Your Lakehouse Runs On**. Series index: <!-- TODO: link hub post once published --> (hub post coming with this series). Next: ORC — stripes, indexes and the other columnar format.*
 
 ## References
 
