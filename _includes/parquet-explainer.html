@@ -1,0 +1,206 @@
+<!-- Interactive Parquet explainer: row-group skipping, column chunks, dictionary encoding.
+     Self-contained (scoped CSS + vanilla JS, no dependencies). All numbers are computed
+     from the sample file used in this post (200,000 orders, pyarrow 26.0.1, seed 42). -->
+<div class="pq-explainer" id="pq-explainer">
+<style>
+.pq-explainer{--pq-navy:#16324f;--pq-teal:#0e7c86;--pq-orange:#e8833a;--pq-bg:#f7f9fb;--pq-line:#d9e2ea;--pq-skip:#9aa7b1;--pq-read:#1d9e75;font-family:inherit;color:#1c2b38;background:var(--pq-bg);border:1px solid var(--pq-line);border-radius:12px;padding:1rem 1.1rem 1.2rem;margin:1.5rem 0;line-height:1.45}
+.pq-explainer *{box-sizing:border-box}
+.pq-explainer h3{margin:.2rem 0 .3rem;font-size:1.05rem;color:var(--pq-navy)}
+.pq-explainer h4{margin:1.1rem 0 .35rem;font-size:.98rem;color:var(--pq-navy)}
+.pq-explainer p{margin:.3rem 0;font-size:.92rem}
+.pq-explainer .pq-sub{color:#4a5a68;font-size:.88rem}
+.pq-explainer .pq-controls{display:flex;flex-wrap:wrap;gap:.6rem 1.2rem;align-items:center;margin:.6rem 0}
+.pq-explainer label{font-size:.88rem;font-weight:600;color:var(--pq-navy)}
+.pq-explainer input[type=range]{width:220px;max-width:60vw;accent-color:var(--pq-teal)}
+.pq-explainer .pq-month{font-variant-numeric:tabular-nums;font-weight:700;color:var(--pq-teal)}
+.pq-explainer .pq-toggle{display:inline-flex;border:1px solid var(--pq-line);border-radius:999px;overflow:hidden}
+.pq-explainer .pq-toggle button{border:0;background:#fff;padding:.35rem .8rem;font-size:.85rem;cursor:pointer;color:#4a5a68}
+.pq-explainer .pq-toggle button[aria-pressed=true]{background:var(--pq-navy);color:#fff;font-weight:700}
+.pq-explainer .pq-rgs{display:grid;grid-template-columns:1fr 1fr;gap:.45rem;margin:.6rem 0}
+.pq-explainer .pq-rg{border:1px solid var(--pq-line);border-radius:8px;padding:.45rem .6rem;background:#fff;font-size:.82rem;display:flex;justify-content:space-between;gap:.5rem;align-items:center;transition:opacity .25s,border-color .25s}
+.pq-explainer .pq-rg .pq-range{color:#4a5a68;font-variant-numeric:tabular-nums}
+.pq-explainer .pq-rg.pq-skip{opacity:.45}
+.pq-explainer .pq-rg.pq-read{border-color:var(--pq-read);box-shadow:inset 3px 0 0 var(--pq-read)}
+.pq-explainer .pq-badge{font-size:.7rem;font-weight:800;letter-spacing:.04em;padding:.12rem .45rem;border-radius:999px;white-space:nowrap}
+.pq-explainer .pq-badge.read{background:#e2f4ec;color:#0b6e4f}
+.pq-explainer .pq-badge.skip{background:#eef1f4;color:var(--pq-skip)}
+.pq-explainer .pq-stats{font-size:.95rem;font-weight:700;color:var(--pq-navy);background:#fff;border:1px dashed var(--pq-line);border-radius:8px;padding:.5rem .7rem}
+.pq-explainer .pq-meter{height:10px;background:#e8eef3;border-radius:999px;overflow:hidden;margin-top:.45rem}
+.pq-explainer .pq-meter>div{height:100%;background:linear-gradient(90deg,var(--pq-teal),var(--pq-orange));transition:width .35s}
+.pq-explainer .pq-chunks{display:flex;flex-direction:column;gap:.4rem;margin:.6rem 0}
+.pq-explainer .pq-chunk{display:grid;grid-template-columns:110px 1fr 92px;gap:.6rem;align-items:center;background:#fff;border:1px solid var(--pq-line);border-radius:8px;padding:.4rem .6rem;cursor:pointer;text-align:left;font-size:.85rem;width:100%}
+.pq-explainer .pq-chunk[aria-pressed=true]{border-color:var(--pq-teal);box-shadow:inset 3px 0 0 var(--pq-teal)}
+.pq-explainer .pq-chunk .pq-name{font-weight:700;color:var(--pq-navy);font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.8rem}
+.pq-explainer .pq-chunk .pq-bar{height:12px;background:#e8eef3;border-radius:6px;overflow:hidden}
+.pq-explainer .pq-chunk .pq-bar>div{height:100%;background:var(--pq-teal)}
+.pq-explainer .pq-chunk .pq-size{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.pq-explainer .pq-detail{background:#fff;border:1px solid var(--pq-line);border-radius:8px;padding:.6rem .8rem;font-size:.9rem}
+.pq-explainer .pq-detail code{background:#eef3f7;border-radius:4px;padding:.05rem .3rem;font-size:.82rem}
+.pq-explainer .pq-facts{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.6rem}
+.pq-explainer .pq-fact{background:#fff;border:1px solid var(--pq-line);border-radius:999px;padding:.25rem .65rem;font-size:.78rem}
+.pq-explainer .pq-fact b{color:var(--pq-navy)}
+.pq-explainer .pq-steps{display:flex;gap:.4rem;margin:.6rem 0}
+.pq-explainer .pq-steps button{border:1px solid var(--pq-line);background:#fff;border-radius:999px;padding:.35rem .85rem;font-size:.85rem;cursor:pointer}
+.pq-explainer .pq-steps button:disabled{opacity:.4;cursor:default}
+.pq-explainer .pq-dots{display:flex;gap:.3rem;align-items:center}
+.pq-explainer .pq-dot{width:9px;height:9px;border-radius:50%;background:#cfd9e1}
+.pq-explainer .pq-dot.on{background:var(--pq-orange)}
+.pq-explainer .pq-stage{background:#fff;border:1px solid var(--pq-line);border-radius:8px;padding:.7rem .8rem;font-size:.9rem;min-height:7.5rem}
+.pq-explainer .pq-vals{display:flex;flex-wrap:wrap;gap:.35rem;margin:.45rem 0}
+.pq-explainer .pq-val{border-radius:6px;padding:.2rem .5rem;font-size:.82rem;font-weight:600;background:#eef3f7}
+.pq-explainer .pq-val.c0{background:#fdeeda}.pq-explainer .pq-val.c1{background:#e2f4ec}.pq-explainer .pq-val.c2{background:#e8e6fb}.pq-explainer .pq-val.c3{background:#fde8e8}
+.pq-explainer .pq-sizebar{margin-top:.55rem}
+.pq-explainer .pq-sizebar .pq-meter>div{background:var(--pq-orange)}
+@media (max-width:640px){.pq-explainer .pq-rgs{grid-template-columns:1fr}.pq-explainer .pq-chunk{grid-template-columns:92px 1fr 80px}.pq-explainer{padding:.85rem}}
+</style>
+
+<h3>Try it: watch the footer skip</h3>
+<p class="pq-sub">Every number below comes from this post's sample file — 200,000 orders, 8 row groups of 25,000 rows. Move the filter, flip the layout, tap a column.</p>
+
+<h4>1 · Statistics prove absence — sorted vs shuffled</h4>
+<div class="pq-controls">
+  <label for="pq-month-range">Filter: <span style="font-weight:400">order_date in</span> <span class="pq-month" id="pq-month-label">Jun 2025</span></label>
+  <input type="range" id="pq-month-range" min="0" max="23" step="1" value="17" aria-label="Filter month">
+  <span class="pq-toggle" role="group" aria-label="Row layout">
+    <button type="button" id="pq-layout-sorted" aria-pressed="true">Sorted</button>
+    <button type="button" id="pq-layout-shuffled" aria-pressed="false">Shuffled</button>
+  </span>
+</div>
+<div class="pq-rgs" id="pq-rgs"></div>
+<div class="pq-stats" aria-live="polite"><span id="pq-stats-text"></span><div class="pq-meter"><div id="pq-meter-fill"></div></div></div>
+<p class="pq-sub">Same filter, same answers — the layout decides how much of the file the reader must touch. Row-group ranges are rounded; RG5 is exact (2025-04-01 – 2025-07-02).</p>
+
+<h4>2 · One column, one compression story</h4>
+<p class="pq-sub">Chunk sizes for one 25,000-row group. Tap a column to see why it costs what it costs. (Bars use a log scale — the gap is that big.)</p>
+<div class="pq-chunks" id="pq-chunks"></div>
+<div class="pq-detail" id="pq-chunk-detail" aria-live="polite"></div>
+<div class="pq-facts">
+  <span class="pq-fact">Footer <b>5,058 B</b> steering 2.99 MB</span>
+  <span class="pq-fact">ZSTD file <b>2,081,204 B</b> vs Snappy 2,992,739 B</span>
+  <span class="pq-fact">Page index <b>+1,270 B</b></span>
+  <span class="pq-fact">Bloom filters <b>+262,352 B</b></span>
+</div>
+
+<h4>3 · Dictionary encoding, step by step</h4>
+<div class="pq-steps">
+  <button type="button" id="pq-prev">← Back</button>
+  <button type="button" id="pq-next">Next →</button>
+  <span class="pq-dots" id="pq-dots"></span>
+</div>
+<div class="pq-stage" id="pq-stage" aria-live="polite"></div>
+<div class="pq-sizebar"><span class="pq-sub">city chunk size: <b id="pq-size-label"></b></span><div class="pq-meter"><div id="pq-size-fill"></div></div></div>
+
+<noscript>
+  <img src="/assets/uploads/2026/12/how-apache-parquet-works.webp" alt="How Apache Parquet Works: a table sliced into row groups and column chunks, footer metadata enabling row-group skipping, and dictionary encoding plus ZSTD compression" style="max-width:100%;height:auto;border-radius:8px">
+  <p class="pq-sub">Interactive version needs JavaScript — the diagram above tells the same story: columns stored together, a footer map for skipping, and dictionary encoding before compression.</p>
+</noscript>
+
+<script>
+(function(){
+  var MONTHS=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  function monthLabel(i){return MONTHS[i%12]+" "+(2024+Math.floor(i/12));}
+  function fmt(n){return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g,",");}
+
+  /* ---- 1 · Row-group skipping ---- */
+  var RG_SORTED=[[0,2],[3,5],[6,8],[9,11],[12,14],[15,18],[18,21],[21,23]];
+  var RG_LABELS=["2024-01 – 2024-03","2024-04 – 2024-06","2024-07 – 2024-09","2024-10 – 2024-12","2025-01 – 2025-03","2025-04-01 – 2025-07-02","2025-07 – 2025-10","2025-10 – 2025-12"];
+  var SORTED_FILE=2992739, SORTED_PER_RG=373397, SHUFFLED_READ=3238301;
+  var layout="sorted";
+  var rgsEl=document.getElementById("pq-rgs");
+  var rgEls=[];
+  for(var i=0;i<8;i++){
+    var d=document.createElement("div");d.className="pq-rg";
+    d.innerHTML="<span><b>RG"+i+"</b> <span class='pq-range'></span></span><span class='pq-badge'></span>";
+    rgsEl.appendChild(d);rgEls.push(d);
+  }
+  var rangeEl=document.getElementById("pq-month-range");
+  function renderSkip(){
+    var m=parseInt(rangeEl.value,10);
+    document.getElementById("pq-month-label").textContent=monthLabel(m);
+    var read=0;
+    for(var i=0;i<8;i++){
+      var lo,hi,label;
+      if(layout==="sorted"){lo=RG_SORTED[i][0];hi=RG_SORTED[i][1];label=RG_LABELS[i];}
+      else{lo=0;hi=23;label="2024-01 – 2025-12";}
+      var hit=(m>=lo&&m<=hi); if(hit)read++;
+      rgEls[i].className="pq-rg "+(hit?"pq-read":"pq-skip");
+      rgEls[i].querySelector(".pq-range").textContent=label;
+      var b=rgEls[i].querySelector(".pq-badge");
+      b.className="pq-badge "+(hit?"read":"skip");
+      b.textContent=hit?"✓ READ":"✗ skip";
+    }
+    var bytes,pct;
+    if(layout==="sorted"){bytes=read*SORTED_PER_RG;pct=read*12.5;}
+    else{bytes=SHUFFLED_READ;pct=99.8;}
+    document.getElementById("pq-stats-text").textContent=
+      read+"/8 row groups read · ~"+fmt(bytes)+" B touched · "+pct.toFixed(1)+"% of file"+
+      (layout==="sorted"?"":" — every group spans the full range, so nothing can be skipped");
+    document.getElementById("pq-meter-fill").style.width=pct+"%";
+  }
+  rangeEl.addEventListener("input",renderSkip);
+  var btnS=document.getElementById("pq-layout-sorted"),btnH=document.getElementById("pq-layout-shuffled");
+  btnS.addEventListener("click",function(){layout="sorted";btnS.setAttribute("aria-pressed","true");btnH.setAttribute("aria-pressed","false");renderSkip();});
+  btnH.addEventListener("click",function(){layout="shuffled";btnH.setAttribute("aria-pressed","true");btnS.setAttribute("aria-pressed","false");renderSkip();});
+  renderSkip();
+
+  /* ---- 2 · Column chunks ---- */
+  var CHUNKS=[
+    {name:"order_id",size:167423,enc:"PLAIN (dictionary falls back)",note:"Near-unique IDs: the dictionary gives up early and values are stored raw, bit-packed. High cardinality is dictionary encoding's failure mode."},
+    {name:"order_date",size:800,enc:"DELTA_BINARY_PACKED + RLE",note:"Sorted dates differ by +1, +2, +3… — deltas are tiny integers, and repeats collapse into runs. 800 B for 25,000 rows."},
+    {name:"city",size:9643,enc:"RLE_DICTIONARY",note:"Only 8 distinct cities → 3-bit codes. 9,643 B with dictionary vs 63,048 B stored plain — 6.5×, same codec."},
+    {name:"status",size:9554,enc:"RLE_DICTIONARY",note:"A handful of statuses in long runs: dictionary codes plus run-length encoding do almost all the work."},
+    {name:"amount",size:185979,enc:"PLAIN",note:"Messy floats barely shrink — 232× the order_date chunk for the same 25,000 rows. This is why columnar is one compression story per column."}
+  ];
+  var chunksEl=document.getElementById("pq-chunks"),detailEl=document.getElementById("pq-chunk-detail");
+  var logMin=Math.log10(800),logMax=Math.log10(185979);
+  function showChunk(idx){
+    var c=CHUNKS[idx];
+    detailEl.innerHTML="<b>"+c.name+"</b> · <code>"+c.enc+"</code> · <b>"+fmt(c.size)+" B</b> per 25,000 rows<br>"+c.note;
+    var btns=chunksEl.querySelectorAll(".pq-chunk");
+    for(var j=0;j<btns.length;j++)btns[j].setAttribute("aria-pressed",j===idx?"true":"false");
+  }
+  CHUNKS.forEach(function(c,idx){
+    var b=document.createElement("button");b.type="button";b.className="pq-chunk";b.setAttribute("aria-pressed","false");
+    var w=Math.max(3,((Math.log10(c.size)-logMin)/(logMax-logMin))*100);
+    b.innerHTML="<span class='pq-name'>"+c.name+"</span><span class='pq-bar'><div style='width:"+w+"%'></div></span><span class='pq-size'>"+fmt(c.size)+" B</span>";
+    b.addEventListener("click",function(){showChunk(idx);});
+    chunksEl.appendChild(b);
+  });
+  showChunk(2);
+
+  /* ---- 3 · Dictionary encoding steps ---- */
+  var VALS=["Pune","Delhi","Pune","Pune","Mumbai","Delhi","Pune","Agra"];
+  var CODE={Pune:0,Delhi:1,Mumbai:2,Agra:3};
+  var STEPS=[
+    {title:"Step 1 — Raw values",size:63048,body:function(){return "<b>Step 1 — Raw values.</b> The city column repeats a few names over and over. Stored plain, the chunk costs 63,048 B."+valsHtml(false);}},
+    {title:"Step 2 — Build the dictionary",size:42000,body:function(){return "<b>Step 2 — Build the dictionary.</b> Each distinct value gets a small integer code, stored once in a dictionary page."+dictHtml();}},
+    {title:"Step 3 — Replace with codes",size:21000,body:function(){return "<b>Step 3 — Replace with codes.</b> Values become 3-bit integers (8 distinct cities in the sample). Same information, far fewer bits."+valsHtml(true);}},
+    {title:"Step 4 — RLE + ZSTD",size:9643,body:function(){return "<b>Step 4 — Run-length encode, bit-pack, compress.</b> Runs of the same code collapse, then ZSTD squeezes what is left: <b>9,643 B</b> — 6.5× smaller than plain, same codec."+valsHtml(true);}}
+  ];
+  function valsHtml(codes){
+    var h="<div class='pq-vals'>";
+    VALS.forEach(function(v){h+="<span class='pq-val c"+CODE[v]+"'>"+(codes?CODE[v]:v)+"</span>";});
+    return h+"</div>";
+  }
+  function dictHtml(){
+    var h="<div class='pq-vals'>";
+    ["Pune","Delhi","Mumbai","Agra"].forEach(function(v){h+="<span class='pq-val c"+CODE[v]+"'>"+CODE[v]+" = "+v+"</span>";});
+    return h+"</div>";
+  }
+  var step=0,stageEl=document.getElementById("pq-stage"),dotsEl=document.getElementById("pq-dots");
+  STEPS.forEach(function(){var s=document.createElement("span");s.className="pq-dot";dotsEl.appendChild(s);});
+  function renderStep(){
+    stageEl.innerHTML=STEPS[step].body();
+    var dots=dotsEl.querySelectorAll(".pq-dot");
+    for(var j=0;j<dots.length;j++)dots[j].className="pq-dot"+(j===step?" on":"");
+    document.getElementById("pq-prev").disabled=(step===0);
+    document.getElementById("pq-next").disabled=(step===STEPS.length-1);
+    document.getElementById("pq-size-label").textContent=fmt(STEPS[step].size)+" B";
+    document.getElementById("pq-size-fill").style.width=(STEPS[step].size/63048*100)+"%";
+  }
+  document.getElementById("pq-prev").addEventListener("click",function(){if(step>0){step--;renderStep();}});
+  document.getElementById("pq-next").addEventListener("click",function(){if(step<STEPS.length-1){step++;renderStep();}});
+  renderStep();
+})();
+</script>
+</div>

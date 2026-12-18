@@ -19,6 +19,10 @@ Post 1 of *Inside the Formats Your Lakehouse Runs On*. Every number below is com
 
 <!--more-->
 
+![How Apache Parquet Works: a table sliced into row groups and column chunks, footer metadata enabling row-group skipping, and dictionary encoding plus ZSTD compression](/assets/uploads/2026/12/how-apache-parquet-works.webp)
+
+*The whole format in one picture: columns stored together, a footer map for skipping, and encoding before compression.*
+
 <!-- TODO: replace the placeholder href with the Format Anatomy Explorer share URL once Saurabh approves sharing. Jekyll/kramdown passes raw HTML, so an iframe embed of the standalone-HTML export is also feasible. -->
 <div class="explorer-box">
 <strong>See it interactively:</strong> click through the Parquet byte layout, row groups and the predicate-pushdown simulator (sorted vs unsorted) in the <a href="TODO-EXPLORER-SHARE-URL">Format Anatomy Explorer</a>.
@@ -114,23 +118,9 @@ Every chunk's footer entry carries `min`, `max`, `null_count`. The reader compar
 - No overlap → skip the chunk (and the row group, if every chunk fails).
 - Overlap → read and filter after decoding. Statistics prove *absence*, never presence.
 
-So pushdown power comes from **layout**, not the format. Same 200,000 rows, same filter (`order_date` in June 2025):
+So pushdown power comes from **layout**, not the format. Same 200,000 rows, same filter (`order_date` in June 2025) — try it: move the filter month, flip the layout, and watch the footer statistics decide what gets read.
 
-```text
-SORTED by order_date — each row group's [min, max] (ranges rounded; RG5 exact)
- RG0  2024-01 ─ 2024-03    ✗ skip
- RG1  2024-04 ─ 2024-06    ✗ skip
- RG2  2024-07 ─ 2024-09    ✗ skip
- RG3  2024-10 ─ 2024-12    ✗ skip
- RG4  2025-01 ─ 2025-03    ✗ skip
- RG5  2025-04-01 ─ 2025-07-02   ✓ READ   ← June 2025 lives only here
- RG6  2025-07 ─ 2025-10    ✗ skip
- RG7  2025-10 ─ 2025-12    ✗ skip
- → 1/8 row groups · 373,397 B read · 12.5% of file
-
-SHUFFLED — every row group spans 2024-01 ─ 2025-12
- → 8/8 row groups · 3,238,301 B read · 99.8% of file
-```
+{% include parquet-explainer.html %}
 
 | Layout | Row groups read | Bytes touched | Rows returned |
 |---|---|---|---|
