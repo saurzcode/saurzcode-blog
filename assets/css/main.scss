@@ -64,8 +64,11 @@ sitemap: false
       grid-template-columns: 1fr;
     }
   }
-/* Cursor brand masthead: left-aligned, full-strength logo, no duplicate title */
-.masthead { text-align: left; }
-.masthead .site-logo img { opacity: 1 !important; filter: none !important; width: 220px; max-width: 60vw; height: auto; }
+/* Cursor brand masthead: left-aligned, full-strength logo, no duplicate title.
+   Polish: one left rail for logo + description. The theme's .site-logo-img
+   carries a 5px circular-badge border and the SVG has ~5.25% internal left
+   padding, which pushed the wordmark glyphs ~15px right of the description. */
+.masthead { text-align: left; padding-left: 15px; padding-right: 15px; }
+.masthead .site-logo img { opacity: 1 !important; filter: none !important; width: 220px; max-width: 60vw; height: auto; border: none; border-radius: 0; margin-left: -11px; }
 .masthead .site-title { display: none; }
 .masthead .site-description { text-align: left; margin-top: 0.4rem; }
