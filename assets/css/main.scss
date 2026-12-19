@@ -64,3 +64,8 @@ sitemap: false
       grid-template-columns: 1fr;
     }
   }
+/* Cursor brand masthead: left-aligned, full-strength logo, no duplicate title */
+.masthead { text-align: left; }
+.masthead .site-logo img { opacity: 1 !important; filter: none !important; width: 220px; max-width: 60vw; height: auto; }
+.masthead .site-title { display: none; }
+.masthead .site-description { text-align: left; margin-top: 0.4rem; }
