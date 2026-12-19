@@ -69,6 +69,6 @@ sitemap: false
    carries a 5px circular-badge border and the SVG has ~5.25% internal left
    padding, which pushed the wordmark glyphs ~15px right of the description. */
 .masthead { text-align: left; padding-left: 15px; padding-right: 15px; }
-.masthead .site-logo img { opacity: 1 !important; filter: none !important; width: 220px; max-width: 60vw; height: auto; border: none; border-radius: 0; transform: translateX(-10.25%); }
+.masthead .site-logo img { opacity: 1 !important; filter: none !important; width: 220px; max-width: 60vw; height: auto; border: none; border-radius: 0; margin-left: -11px; }
 .masthead .site-title { display: none; }
 .masthead .site-description { text-align: left; margin-top: 0.4rem; }
