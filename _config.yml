@@ -37,7 +37,7 @@ google_fonts:
     weights: "400,400i,700,700i"
 skin: "/assets/css/skins/default.css"
 locale: en-US
-logo: "/assets/uploads/logo-cursor.png"
+logo: "/assets/uploads/logo-cursor.svg"
 # Default social/structured-data image. page-image.html skips it so it never renders as a hero banner.
 default_image: /assets/uploads/og-cursor.png
 
