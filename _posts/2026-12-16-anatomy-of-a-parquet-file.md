@@ -174,7 +174,7 @@ Are your lakehouse files sorted or clustered on the columns you actually filter 
 
 ---
 
-*This post is part of the series **Inside the Formats Your Lakehouse Runs On**. Series index: <!-- TODO: link hub post once published --> (hub post coming with this series). Next: ORC — stripes, indexes and the other columnar format.*
+*This post is part of the series **Inside the Formats Your Lakehouse Runs On**. Series index: <!-- TODO: link hub post once published --> (hub post coming with this series). Next: Iceberg — snapshots, manifests and time travel.*
 
 ## References
 
