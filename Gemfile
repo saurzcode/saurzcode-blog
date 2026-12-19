@@ -35,7 +35,7 @@ gem "minimal-mistakes-jekyll"
 gem "jekyll-theme-so-simple"
 gem "jekyll-seo-tag"
 gem "jekyll-sitemap"
-gem "jekyll-lunr-js-search", "~> 3.2.0"
+gem "jekyll-lunr-js-search", "~> 3.3.0"
 #gem "mediumish-theme-jekyll"
 gem "just-the-docs"
 gem "http_parser.rb", "~> 0.6.0", :platforms => [:jruby]
