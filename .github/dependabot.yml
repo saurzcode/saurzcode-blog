@@ -1,0 +1,11 @@
+# Keep GitHub Actions and Ruby gems current (security audit 2026-12-16, finding 3).
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "bundler"
+    directory: "/"
+    schedule:
+      interval: "weekly"
