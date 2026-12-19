@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "Consistent Hashing: Add a Server, Move Almost Nothing"
-date: 2026-12-20
+date: 2026-12-19
 categories: [System-Design, Scalability]
 tags: [consistent hashing, distributed systems, sharding, load balancing, system design interviews, scalability]
 description: "Why hash(key) % N breaks when servers change, and how a hash ring with virtual nodes moves only 1/N of keys. With a worked example and the interview angle."
