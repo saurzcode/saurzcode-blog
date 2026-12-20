@@ -1,0 +1,46 @@
+{% if page.comments != false and jekyll.environment == "production" %}
+  {% comment %}
+    Design audit, finding 17: the embed loaded on every post and left an empty
+    block when the thread was empty. Load it only when the reader reaches the
+    comments, so a post nobody comments on costs nothing up front.
+  {% endcomment %}
+  <div class="page-comments">
+    <div id="disqus_thread"></div>
+    <script>
+      window.disqus_config = function () {
+        this.page.url = '{{ page.url | absolute_url }}';
+        this.page.identifier = '{{ page.url | absolute_url }}';
+      };
+
+      (function () {
+        var el = document.getElementById('disqus_thread');
+        if (!el) { return; }
+        var loaded = false;
+
+        function load() {
+          if (loaded) { return; }
+          loaded = true;
+          var d = document, s = d.createElement('script');
+          s.src = 'https://{{ site.disqus.shortname }}.disqus.com/embed.js';
+          s.setAttribute('data-timestamp', +new Date());
+          (d.head || d.body).appendChild(s);
+        }
+
+        if ('IntersectionObserver' in window) {
+          new IntersectionObserver(function (entries, observer) {
+            for (var i = 0; i < entries.length; i++) {
+              if (entries[i].isIntersecting) {
+                observer.disconnect();
+                load();
+                return;
+              }
+            }
+          }, { rootMargin: '400px' }).observe(el);
+        } else {
+          window.addEventListener('load', load);
+        }
+      })();
+    </script>
+    <noscript>Please enable JavaScript to view the <a href="https://disqus.com/?ref_noscript" rel="nofollow">comments powered by Disqus.</a></noscript>
+  </div>
+{% endif %}
