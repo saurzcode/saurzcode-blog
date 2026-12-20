@@ -1,0 +1,47 @@
+{% if entry.id %}
+  {% assign title = entry.title | markdownify | strip_html %}
+{% else %}
+  {% assign title = entry.title %}
+{% endif %}
+
+{% comment %}
+  Design audit, finding 4. A listing used to render the post's own opening
+  block, so every entry showed a bold title, then the article's H2, then a
+  fully bold deck: three elements shouting at once, and the outline inverting
+  because the entry title was an h3 above an h2. Lead with the title as an h2,
+  then a plain-text deck from the front-matter description only.
+{% endcomment %}
+{% assign deck = entry.description | default: entry.excerpt | strip_html | normalize_whitespace | truncate: 220 %}
+
+<article class="entry h-entry">
+  <header class="entry-header">
+    <h2 class="entry-title p-name">
+      {% if entry.link %}
+        <a class="u-bookmark-of" href="{{ entry.link }}">{{ title }}</a> <a href="{{ entry.url | relative_url }}" rel="bookmark"><span class="link-arrow">&rarr;</span></a>
+      {% else %}
+        <a href="{{ entry.url | relative_url }}" rel="bookmark">{{ title }}</a>
+      {% endif %}
+    </h2>
+    {% if entry.image.thumbnail %}
+      {% assign entry_image = entry.image.thumbnail %}
+      {% unless entry_image contains '://' %}
+        {% assign entry_image = entry_image | relative_url %}
+      {% endunless %}
+      {% assign entry_image = entry_image | escape %}
+      <img class="entry-image u-photo" src="{{ entry_image }}" alt="">
+    {% endif %}
+  </header>
+  {% unless page.show_excerpts == false %}
+    {% if deck != '' %}
+      <div class="entry-excerpt p-summary">
+        <p>{{ deck | escape }}</p>
+      </div>
+    {% endif %}
+  {% endunless %}
+  {% if site.read_time or entry.date and page.layout != 'collection' %}
+    <footer class="entry-meta">
+      {% if site.read_time %}{% include read-time.html %}{% endif %}
+      {% if entry.date %}{% include entry-date.html %}{% endif %}
+    </footer>
+  {% endif %}
+</article>
