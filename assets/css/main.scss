@@ -5,70 +5,266 @@ sitemap: false
 
 @charset "utf-8";
 
+/* --------------------------------------------------------------------------
+   Theme variable overrides, before the theme import
+   -------------------------------------------------------------------------- */
+
+/* Design audit, finding 3: the fluid ramp ran from 14px at 320px to 18px at
+   1280px, so a 390px phone computed 14.3px body text. Flooring it at 16px
+   gives 16.1px at 390px and leaves the 18px ceiling at 1280px alone. */
+$min-font-size: 16px;
+
 @import "so-simple";
 
+/* ==========================================================================
+   Design audit fixes, December 2026
+   Each block names the finding it closes.
+   ========================================================================== */
 
-/* Related Posts Styling */
+/* Finding 2: the post column ran 89 characters (759px at 18px). Cap it at
+   680px, which is 68 characters at 18px. */
+@include breakpoint($large) {
+  .layout--post .page-content {
+    max-width: 680px;
+  }
+}
+
+/* Finding 3, second half: lift the leading on phones from 1.5 to 1.65. */
+@media screen and (max-width: 767px) {
+  body {
+    line-height: 1.65;
+  }
+}
+
+/* Finding 5: Rouge's Solarized Light palette failed 4.5:1 on the #fafafa code
+   background for six of seven token colours. Same hues, darkened values, all
+   now between 4.7:1 and 7.2:1. The `html` prefix beats the skin stylesheet,
+   which loads after this one. There is no dark theme on the site. */
+html .highlight {
+  /* comments and prompts: #839496 (3.03:1) to 5.70:1 */
+  .c, .cm, .cp, .c1, .cs, .gp, .sd {
+    color: #5a6570;
+  }
+
+  /* strings: #859900 (3.07:1) to 5.69:1 */
+  .s, .sa, .sb, .sc, .s1, .s2, .sh, .sr, .ss, .sx, .gi, .ld {
+    color: #5a6b00;
+  }
+
+  /* types and class names: #b58900 (3.07:1) to 4.71:1 */
+  .kt, .nc, .nn {
+    color: #8a6d00;
+  }
+
+  /* operators, decorators, namespaces: #2aa198 (3.03:1) to 6.34:1 */
+  .o, .gu, .kn, .nd, .nt, .ow {
+    color: #00695c;
+  }
+
+  /* attributes and functions: #268bd2 (3.53:1) to 6.34:1 */
+  .na, .nf, .nx {
+    color: #1a5f9e;
+  }
+
+  /* keywords: #6c71c4 (4.19:1) to 6.89:1 */
+  .k, .kc, .kd, .kp, .kr {
+    color: #5b4a9e;
+  }
+
+  /* numbers and literals: #cb4b16 (4.41:1) to 5.83:1 */
+  .l, .m, .mf, .mh, .mi, .mo, .se, .si, .il {
+    color: #b03a00;
+  }
+
+  /* constants, exceptions, variables: #dc322f (4.43:1) to 5.21:1 */
+  .err, .gd, .no, .ne, .nv, .vc, .vg, .vi {
+    color: #c0392b;
+  }
+
+  /* the seventh failing colour, magenta #d33682 (4.36:1), to 6.67:1 */
+  .bp {
+    color: #a3246a;
+  }
+
+  /* line numbers: #839496 (3.03:1) to 5.70:1 */
+  table td.gutter {
+    color: #5a6570;
+    border-right-color: #d9d7d2;
+  }
+}
+
+/* Finding 6: the scale collapsed below h2 (h3 18.9px, h4 and h5 at body size,
+   18px), so a subhead was told apart only by weight. */
+h3 {
+  font-size: 22px;
+}
+
+h4 {
+  font-size: 19px;
+  font-weight: 600;
+}
+
+h5 {
+  font-size: 17px;
+  letter-spacing: 0.01em;
+}
+
+/* Finding 7: h3 sat 3.6px below the text above it. More space above a heading
+   than below, scoped to article content so listings keep their own rhythm. */
+.e-content {
+  h2 {
+    margin: 2.5rem 0 1rem;
+  }
+
+  h3 {
+    margin: 2rem 0 0.5rem;
+  }
+
+  h4 {
+    margin: 1.5rem 0 0.4rem;
+  }
+
+  > h2:first-child,
+  > h3:first-child {
+    margin-top: 0;
+  }
+}
+
+/* Finding 9: in the 175px rail the category and tag links ran together as one
+   string ("big-dataApache-ParquetData-Engineering"), because the theme renders
+   them as bare inline items with no gap. Space them out and left-align the
+   rail so it reads as a rail next to the column. */
+@include breakpoint($large) {
+  .layout--post .page-sidebar {
+    text-align: left;
+  }
+}
+
+.page-taxonomies {
+  margin-bottom: 1.25rem;
+}
+
+.page-taxonomy {
+  display: inline-block;
+  margin: 0 0.5em 0.35em 0;
+}
+
+/* Finding 10: the stylesheet targeted .related-post-item and
+   .related-post-image, classes the markup never uses, so dates ran into their
+   titles and list markers sat inside the grid. These rules match the markup
+   that _includes/related-posts.html actually renders. */
 .related-posts {
-    margin-top: 4rem;
-    padding-top: 2rem;
-    border-top: 1px solid #f2f2f2;
-  }
-  
-  .related-posts-title {
-    margin-bottom: 1.5rem;
-    font-size: 1.5rem;
-  }
-  
+  margin-top: 4rem;
+  padding-top: 2rem;
+  border-top: 1px solid #f2f2f2;
+}
+
+.related-posts-title {
+  margin-bottom: 1.5rem;
+  font-size: 1.5rem;
+}
+
+.related-posts-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.related-posts-list li {
+  display: flex;
+  flex-direction: column;
+}
+
+.related-post-date {
+  display: block;
+  margin-top: 0.15em;
+  font-size: 0.85em;
+  font-style: italic;
+  color: #767676;
+}
+
+@media screen and (max-width: 767px) {
   .related-posts-list {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 1.5rem;
+    grid-template-columns: 1fr;
   }
-  
-  .related-post-item {
-    display: flex;
-    flex-direction: column;
-    transition: transform 0.3s ease;
+}
+
+/* Finding 11: headline, byline and body sat on three left edges (299, 299 and
+   528), with the title crossing the body's left edge. Put the headline on the
+   body's left edge and cap it at the column width, so the rail is a real rail
+   and the column has one edge. */
+@include breakpoint($large) {
+  .layout--post .page-header {
+    grid-column: 1 / -1;
+    padding-left: calc(175px + 3em);
   }
-  
-  .related-post-item:hover {
-    transform: translateY(-5px);
+
+  .layout--post .page-title {
+    max-width: 680px;
   }
-  
-  .related-post-image {
-    width: 100%;
-    height: 160px;
-    object-fit: cover;
-    border-radius: 4px;
+}
+
+/* Finding 12: at 390px code blocks measured 496 to 557px inside a 361px
+   column. Bleed them to the viewport padding edge and drop the type a notch,
+   so the scroll strip is as wide as the screen and starts at its edge. */
+@media screen and (max-width: 480px) {
+  div.highlighter-rouge,
+  figure.highlight {
+    margin-left: -1em;
+    margin-right: -1em;
   }
-  
-  .related-post-info {
-    padding: 0.75rem 0;
+
+  div.highlighter-rouge > pre,
+  figure.highlight pre.highlight {
+    padding: 0.85em 1em;
+    font-size: 12.5px;
   }
-  
-  .related-post-title {
-    margin: 0 0 0.5rem 0;
-    font-size: 1.1rem;
-    line-height: 1.4;
+}
+
+/* Finding 13: the mobile menu bar was 390 x 32, under the 44px touch target. */
+#menu-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.75em;
+}
+
+@media (min-width: 48em) {
+  #menu-toggle {
+    display: none;
   }
-  
-  .related-post-date {
-    font-size: 0.85rem;
-    color: #767676;
-  }
-  
-  /* Responsive adjustments */
-  @media (max-width: 768px) {
-    .related-posts-list {
-      grid-template-columns: 1fr;
-    }
-  }
+}
+
+/* Finding 18: text selection used the browser default. Navy from the link
+   colour, white text on it. */
+::selection {
+  color: #fff;
+  background: #34374c;
+}
+
 /* Cursor brand masthead: left-aligned, full-strength logo, no duplicate title.
    Polish: one left rail for logo + description. The theme's .site-logo-img
    carries a 5px circular-badge border and the SVG has ~5.25% internal left
    padding, which pushed the wordmark glyphs ~15px right of the description. */
 .masthead { text-align: left; padding-left: 15px; padding-right: 15px; }
 .masthead .site-logo img { opacity: 1 !important; filter: none !important; width: 220px; max-width: 60vw; height: auto; border: none; border-radius: 0; margin-left: -11px; }
-.masthead .site-title { display: none; }
+.masthead .site-title {
+  /* Finding 4: the home page's only heading is the site title. Keep it in the
+     accessibility tree instead of removing it, now that the empty <h1> the
+     home page used to render is gone. */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
 .masthead .site-description { text-align: left; margin-top: 0.4rem; }
